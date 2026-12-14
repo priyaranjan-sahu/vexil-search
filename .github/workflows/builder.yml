@@ -36,6 +36,8 @@ on:
       - "README.md"
       - "PRIVACY_POLICY.md"
       - "TERMS_AND_CONDITIONS.md"
+      - "index.html"
+      - "assets/**"
   # No pull_request trigger. A pull_request on the public mirror carries no
   # application source and must never receive PRIVATE_REPO_TOKEN.
 permissions:
