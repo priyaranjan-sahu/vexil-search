@@ -8,7 +8,7 @@ on:
         required: false
         default: false
       version:
-        description: "Release version (leave blank to auto-increment, or specify e.g. 0.2.0)"
+        description: "Release version (leave blank to auto-increment, or specify e.g. 0.2.5)"
         type: string
         required: false
         default: ""
@@ -18,7 +18,7 @@ on:
         required: false
         default: false
       bump_test_version:
-        description: "Auto-increment version for test release and create a new versioned release (e.g. v0.2.1-test)"
+        description: "Auto-increment version for test release and create a new versioned release (e.g. v0.2.5-test)"
         type: boolean
         required: false
         default: false
@@ -28,40 +28,35 @@ on:
         required: false
         default: ""
   # A push to public master is treated exactly like a test_release dispatch: it
-  # builds and uploads to the private `mobile-test` prerelease. Push used to build
-  # every artifact and then upload nothing, because `github.event.inputs` is only
-  # populated for workflow_dispatch, so every `test_release == true` guard was
-  # false. See the TEST_DISTRIBUTION predicate below.
+  # builds and uploads to the private `mobile-test` prerelease.
   push:
     branches: ["master"]
-  # No pull_request trigger. A pull_request here carries no application
-  # source (it lives in the private repo), so there is nothing to build,
-  # and the checkout would resolve to this repo and fail on the missing
-  # lock file. More importantly, private-source builds need
-  # PRIVATE_REPO_TOKEN, and running untrusted fork code with a token that
-  # can read the private repo would hand the source to anyone who opens
-  # a PR. Build a private branch with workflow_dispatch + ref instead.
-  # no-source-guard.yml validates this repo's own pull requests.
+    paths-ignore:
+      - "RELEASE_NOTES.md"
+      - "README.md"
+      - "PRIVACY_POLICY.md"
+      - "TERMS_AND_CONDITIONS.md"
+  # No pull_request trigger. A pull_request on the public mirror carries no
+  # application source and must never receive PRIVATE_REPO_TOKEN.
 permissions:
   contents: write
 env:
-  # True when this run produces installable artifacts for the private
-  # `mobile-test` prerelease: a dispatch with test_release=true, or a push to
-  # public master. Derived once here rather than repeated across four call sites,
-  # which is what let push silently skip every upload.
   TEST_DISTRIBUTION: ${{ github.event_name == 'push' || (github.event.inputs.test_release == 'true' && github.event.inputs.release != 'true') }}
-  # True when this run builds a binary a user can install: a push, a
-  # test_release dispatch, or a release dispatch. Deliberately broader than
-  # TEST_DISTRIBUTION - a release dispatch does not upload to the private
-  # prerelease, but its signed APK still ships, so it still needs the
-  # production key. Only a dispatch with both flags false is throwaway.
   DISTRIBUTABLE: ${{ github.event_name == 'push' || github.event.inputs.test_release == 'true' || github.event.inputs.release == 'true' }}
 jobs:
   quality-gates:
+    # Run only from the public builder repo (`priyaranjan-sahu/vexil-search`)
+    # which holds `PRIVATE_REPO_TOKEN` and signing secrets. When mirrored in
+    # `priyaranjan-sahu/vexil`, PR merges rely on `build.yml` and `test.yml`.
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.calc_version.outputs.release_version }}
+      prev_public_tag: ${{ steps.calc_version.outputs.prev_public_tag }}
       test_tag: ${{ steps.calc_version.outputs.test_tag }}
+      source_sha: ${{ steps.calc_version.outputs.source_sha }}
+      source_short_sha: ${{ steps.calc_version.outputs.source_short_sha }}
+      updater_notes: ${{ steps.calc_version.outputs.updater_notes }}
     env:
       VITE_LICENSE_SERVER: ${{ vars.VITE_LICENSE_SERVER }}
     steps:
@@ -76,22 +71,21 @@ jobs:
             echo "Use test_release=true to build a feature branch."
             exit 1
           fi
-      # PR events build the pull-request head; dispatch builds private
-      # master unless a ref is given; push builds the private master (the
-      # canonical source that releases ship from).
       - name: Checkout Repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: priyaranjan-sahu/vexil
           ref: ${{ inputs.ref || 'refs/heads/master' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          fetch-tags: true
           path: .
       - name: Install Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           cache: "npm"
-      - name: Calculate Version & Test Tag
+      - name: Calculate Version & Release Notes
         id: calc_version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -99,7 +93,14 @@ jobs:
           IS_RELEASE: ${{ github.event.inputs.release == 'true' }}
           IS_BUMP_TEST: ${{ github.event.inputs.bump_test_version == 'true' }}
         run: |
+          SOURCE_SHA=$(git rev-parse HEAD)
+          SOURCE_SHORT_SHA=$(git rev-parse --short=8 HEAD)
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_short_sha=$SOURCE_SHORT_SHA" >> "$GITHUB_OUTPUT"
+
           LATEST_PUBLIC_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          echo "prev_public_tag=$LATEST_PUBLIC_TAG" >> "$GITHUB_OUTPUT"
+
           TARGET_VERSION=$(node -e '
             const fs = require("fs");
             function parseSemver(v) {
@@ -159,27 +160,36 @@ jobs:
           fi
 
           if [ "$IS_RELEASE" = "true" ] || [ "$IS_BUMP_TEST" = "true" ] || [ -n "$INPUT_VERSION" ]; then
-            node -e '
-              const fs = require("fs");
-              const v = process.argv[1];
-              if (!v) process.exit(0);
-              if (fs.existsSync("package.json")) {
-                const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-                pkg.version = v;
-                fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-              }
-              if (fs.existsSync("src-tauri/tauri.conf.json")) {
-                const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-                tauri.version = v;
-                fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-              }
-              if (fs.existsSync("src-tauri/Cargo.toml")) {
-                let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-                cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-                fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-              }
-            ' "$TARGET_VERSION"
+            node .github/scripts/sync-version.mjs "$TARGET_VERSION"
           fi
+
+          if [ -f ".github/scripts/generate-release-notes.mjs" ]; then
+            PREV_ARG="$LATEST_PUBLIC_TAG"
+            if [ "$PREV_ARG" = "$TARGET_VERSION" ] || [ "$PREV_ARG" = "v$TARGET_VERSION" ]; then
+              PREV_ARG=""
+            fi
+            if [ "$IS_RELEASE" = "true" ]; then
+              node .github/scripts/generate-release-notes.mjs \
+                --version "$TARGET_VERSION" \
+                --prev-tag "$PREV_ARG" \
+                --updater-output /tmp/UPDATER_NOTES.txt
+            else
+              node .github/scripts/generate-release-notes.mjs \
+                --unreleased \
+                --version "$TARGET_VERSION" \
+                --updater-output /tmp/UPDATER_NOTES.txt
+            fi
+          else
+            printf 'Vexil Search v%s release.' "$TARGET_VERSION" > /tmp/UPDATER_NOTES.txt
+          fi
+
+          EOF_MARKER="EOF_NOTES_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          {
+            echo "updater_notes<<${EOF_MARKER}"
+            cat /tmp/UPDATER_NOTES.txt
+            echo ""
+            echo "${EOF_MARKER}"
+          } >> "$GITHUB_OUTPUT"
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -190,26 +200,14 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm
       - name: Install NPM dependencies
         run: npm ci
-      # A high/critical advisory in a *shipped* (production) dependency fails the
-      # build. Dev-only tooling advisories are tracked in the next step without
-      # blocking, since they never reach users.
       - name: Frontend Security Audit (production deps)
         run: npm audit --omit=dev --audit-level=high
-      # Tracked, not blocking: the 23 current highs are all dev-only
-      # (webdriverio/puppeteer/mocha chain). Surfaced here so they are visible
-      # and can be triaged, without gating every build on build-time tooling.
       - name: Frontend Security Audit (all deps, tracked)
         run: npm audit --audit-level=high || true
-      # Blocking: a known-vulnerable crate fails the build.
       - name: Backend Security Audit (Cargo)
         run: cargo install cargo-audit && (cd src-tauri && cargo audit)
       - name: Frontend Type Checking
         run: npx tsc --noEmit
-      # Tauri embeds dist/ brotli-compressed, so this cannot be checked by
-      # grepping a built artifact. Verifying it here is the only way to catch a
-      # missing activation endpoint before a customer does: without the URL,
-      # resolveLicenseServer yields an empty string and activate() fetches
-      # /activate against the app's own origin, failing every redemption.
       - name: License Activation Endpoint Is Embedded
         run: |
           if [ -z "$VITE_LICENSE_SERVER" ]; then
@@ -232,10 +230,9 @@ jobs:
       - name: Backend Unit Tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
   build-and-release:
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
     needs: quality-gates
     env:
-      # Vite bakes this into the bundle at build time; without it a production
-      # build has no activation endpoint and every Pro activation fails.
       VITE_LICENSE_SERVER: ${{ vars.VITE_LICENSE_SERVER }}
     permissions:
       contents: write
@@ -263,26 +260,7 @@ jobs:
         run: |
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
           echo "Applying release version: $VERSION"
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            if (!v) process.exit(0);
-            if (fs.existsSync("package.json")) {
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              pkg.version = v;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/tauri.conf.json")) {
-              const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-              tauri.version = v;
-              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/Cargo.toml")) {
-              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-              cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-            }
-          ' "$VERSION"
+          node .github/scripts/sync-version.mjs "$VERSION"
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -294,10 +272,6 @@ jobs:
           sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libglib2.0-dev patchelf rpm
       - name: Install NPM dependencies
         run: npm ci
-      # Builds here are throwaway-friendly: updater artifacts (and their signing
-      # key) are only required when the run produces something installable. The
-      # `--config` override turns on createUpdaterArtifacts just for those runs so
-      # a no-secret dispatch still builds without the signing key.
       - name: Build Desktop App (CI)
         if: github.event.inputs.release != 'true'
         shell: bash
@@ -311,13 +285,8 @@ jobs:
           fi
           npm run tauri build -- "${args[@]}"
         env:
-          # Anything that reaches the private prerelease is a distributed build
-          # and takes the production key. Only a dispatch with both flags false
-          # (feature-branch verification without secrets) keeps the dev key.
           VEXIL_PUBLIC_KEY: ${{ env.DISTRIBUTABLE == 'true' && secrets.VEXIL_PUBLIC_KEY || '' }}
           VEXIL_ALLOW_DEV_KEY: ${{ env.DISTRIBUTABLE != 'true' && '1' || '' }}
-          # Updater signing is only present on distributable runs; the override
-          # above is what turns the requirement on, so the two stay in step.
           TAURI_SIGNING_PRIVATE_KEY: ${{ env.DISTRIBUTABLE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.DISTRIBUTABLE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
       - name: Publish Desktop Release
@@ -325,31 +294,16 @@ jobs:
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # A release build refuses to fall back to the development signing
-          # key. Publishing therefore fails unless the production key is
-          # configured here.
           VEXIL_PUBLIC_KEY: ${{ secrets.VEXIL_PUBLIC_KEY }}
-          # Required because the args below enable updater artifacts; without the
-          # key the bundle step fails rather than shipping an unsigned updater.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          # __VERSION__ is substituted by tauri-action with the app version from
-          # tauri.conf.json (e.g. 0.1.0 -> tag "0.1.0"). Each version re-runs
-          # update assets in place; a version bump creates a new, permanent
-          # versioned release that never overwrites the previous one.
           tagName: __VERSION__
           releaseName: "Vexil Search __VERSION__"
-          releaseBody: "See the assets to download this version and install."
+          releaseBody: ${{ needs.quality-gates.outputs.updater_notes }}
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin --config src-tauri/tauri.updater.conf.json' || '--config src-tauri/tauri.updater.conf.json' }}
-      # Private test-build distribution: upload the desktop installers to a
-      # private prerelease on the private repo so builds can be installed and
-      # verified before a public `release` dispatch. Runs on every push to
-      # public master as well as an explicit test_release dispatch. Re-runs
-      # update assets in place (same tag); the stamp-test-release job records
-      # which run they came from. Never visible publicly.
       - name: Upload Desktop to Private Test Release
         if: env.TEST_DISTRIBUTION == 'true'
         shell: bash
@@ -370,6 +324,7 @@ jobs:
             fi
           done
   build-android:
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
     needs: quality-gates
     env:
       VITE_LICENSE_SERVER: ${{ vars.VITE_LICENSE_SERVER }}
@@ -400,26 +355,7 @@ jobs:
         run: |
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
           echo "Applying release version: $VERSION"
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            if (!v) process.exit(0);
-            if (fs.existsSync("package.json")) {
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              pkg.version = v;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/tauri.conf.json")) {
-              const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-              tauri.version = v;
-              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/Cargo.toml")) {
-              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-              cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-            }
-          ' "$VERSION"
+          node .github/scripts/sync-version.mjs "$VERSION"
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -455,21 +391,10 @@ jobs:
       - name: Build Android APK (Release, signed)
         run: npm run tauri android build -- --apk
         env:
-          # Same rule as the desktop CI build: a distributed build takes the
-          # production key. Only a dispatch with both flags false keeps the dev
-          # key, which is what lets a branch be validated without the secret.
           VEXIL_PUBLIC_KEY: ${{ env.DISTRIBUTABLE == 'true' && secrets.VEXIL_PUBLIC_KEY || '' }}
           VEXIL_ALLOW_DEV_KEY: ${{ env.DISTRIBUTABLE != 'true' && '1' || '' }}
       - name: Build Android APK (Debug, installable)
         run: npm run tauri android build -- --apk --debug
-      # Upload APKs as run artifacts so they can be downloaded for testing.
-      # Gated on TEST_DISTRIBUTION for the same reason the upload steps below
-      # are: a run artifact is a public download, and on a dispatch with both
-      # flags false there is no signing key, so the APK would be signed with the
-      # DEVELOPMENT key. Without this guard a throwaway verification run still
-      # published an installable, wrongly-signed APK that anyone with the run URL
-      # could fetch. The build itself is deliberately left unguarded so the
-      # throwaway path stays useful for compile and test verification.
       - name: Upload APKs as Artifacts
         if: env.TEST_DISTRIBUTION == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -479,9 +404,6 @@ jobs:
             src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
             src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
           if-no-files-found: error
-      # Upload the APK to the versioned release (same upload endpoint tauri-action uses).
-      # If the desktop jobs created the release first this simply appends the APK;
-      # otherwise we create the versioned release here.
       - name: Upload APK to Release
         if: github.event.inputs.release == 'true'
         env:
@@ -492,8 +414,6 @@ jobs:
           for f in *.apk; do
             gh release upload "$RELEASE_TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber
           done
-      # Private test-build distribution: upload the release and debug APKs to
-      # the same private prerelease the desktop jobs populate.
       - name: Upload APKs to Private Test Release
         if: env.TEST_DISTRIBUTION == 'true'
         shell: bash
@@ -508,6 +428,7 @@ jobs:
             gh release upload "$TEST_TAG" "$f" --repo "$TEST_REPO" --clobber
           done
   build-ios:
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
     needs: quality-gates
     env:
       VITE_LICENSE_SERVER: ${{ vars.VITE_LICENSE_SERVER }}
@@ -531,26 +452,7 @@ jobs:
         run: |
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
           echo "Applying release version: $VERSION"
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            if (!v) process.exit(0);
-            if (fs.existsSync("package.json")) {
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              pkg.version = v;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/tauri.conf.json")) {
-              const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-              tauri.version = v;
-              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/Cargo.toml")) {
-              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-              cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-            }
-          ' "$VERSION"
+          node .github/scripts/sync-version.mjs "$VERSION"
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -562,11 +464,6 @@ jobs:
       - name: Initialize iOS project
         run: npm run tauri ios init
       - name: Stage production license key
-        # `tauri ios build` shells out to xcodebuild, whose Run Build Tool phase runs
-        # with a sanitized environment, so step-level env vars (VEXIL_PUBLIC_KEY and
-        # VEXIL_ALLOW_DEV_KEY alike) never reach build.rs. Stage the key as a file
-        # instead; build.rs prefers it over the committed development key and records
-        # in the build log which source it used.
         run: |
           mkdir -p src-tauri/licenses
           printf '%s' "$VEXIL_PUBLIC_KEY" > src-tauri/licenses/vexil_public.prod.key
@@ -575,23 +472,8 @@ jobs:
           VEXIL_PUBLIC_KEY: ${{ secrets.VEXIL_PUBLIC_KEY }}
       - name: Build iOS App (CI + Release)
         run: npm run tauri ios build -- --target aarch64-sim
-        # No VEXIL_ALLOW_DEV_KEY opt-in: the staged file above is the production key,
-        # so simulator builds validate genuine licenses end to end.
-      # Note: physical-device .ipa builds require Apple Developer code signing certificates,
-      # which are not configured; we build the simulator target so the release pipeline stays green.
   stamp-test-release:
-    # Records which run produced the `mobile-test` assets. GitHub dates a release
-    # by created_at, which never moves when assets are replaced in place, so a
-    # build uploaded today still reads "30 Sep" in the releases list. This is a
-    # job rather than a step inside each upload because the three desktop matrix
-    # legs and the Android job upload in parallel, and concurrent
-    # `gh release edit` calls would race on the same title and body.
-    #
-    # Spells out TEST_DISTRIBUTION instead of reading env.TEST_DISTRIBUTION: a
-    # job-level `if` may only use the github, needs, vars and inputs contexts, so
-    # referencing env here makes the whole workflow fail to compile with zero
-    # jobs. Only steps can read env.
-    if: github.event_name == 'push' || (github.event.inputs.test_release == 'true' && github.event.inputs.release != 'true')
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && (github.event_name == 'push' || (github.event.inputs.test_release == 'true' && github.event.inputs.release != 'true')) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
     needs: [quality-gates, build-and-release, build-android]
     runs-on: ubuntu-latest
     steps:
@@ -607,30 +489,11 @@ jobs:
         if: github.event.inputs.bump_test_version == 'true'
         run: |
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            if (!v) process.exit(0);
-            if (fs.existsSync("package.json")) {
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              pkg.version = v;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/tauri.conf.json")) {
-              const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-              tauri.version = v;
-              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/Cargo.toml")) {
-              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-              cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-            }
-          ' "$VERSION"
+          node .github/scripts/sync-version.mjs "$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout master || git checkout -b master origin/master
-          if ! git diff --quiet package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml; then
+          if ! git diff --quiet package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock; then
             git commit -am "chore(test): bump version to $VERSION [skip ci]"
             git push origin master
           fi
@@ -642,19 +505,17 @@ jobs:
           TEST_TAG="${{ needs.quality-gates.outputs.test_tag || 'mobile-test' }}"
           TEST_REPO=priyaranjan-sahu/vexil
           BUILT_AT=$(date -u '+%Y-%m-%d %H:%M UTC')
-          SHORT_SHA="${GITHUB_SHA:0:8}"
+          SHORT_SHA="${{ needs.quality-gates.outputs.source_short_sha }}"
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
 
-          # No backticks in this heredoc: an unquoted EOF would treat them as
-          # command substitution and blank the asset names out of the body.
           NOTES=$(cat <<EOF
-          Latest test build, uploaded automatically by the public pipeline.
+          Latest test build, uploaded automatically by the pipeline.
 
           - Version: $VERSION
           - Tag: $TEST_TAG
           - Built: $BUILT_AT
-          - Commit: $SHORT_SHA
+          - Source Commit: $SHORT_SHA
           - Workflow run: $RUN_URL
           - Trigger: $GITHUB_EVENT_NAME
 
@@ -677,11 +538,7 @@ jobs:
           gh release edit "$TEST_TAG" --repo "$TEST_REPO" \
             --title "$TITLE" --notes "$NOTES"
   finalize-release:
-    # Manual release runs only: demote the previous release by marking the new
-    # versioned release as GitHub "Latest", then retire the legacy fixed
-    # "latest" tag/release so versioned releases become the single source of
-    # truth. Older versioned releases keep their tags and stay downloadable.
-    if: github.event.inputs.release == 'true'
+    if: github.repository == 'priyaranjan-sahu/vexil-search' && github.event.inputs.release == 'true'
     needs: [quality-gates, build-and-release, build-android]
     runs-on: ubuntu-latest
     permissions:
@@ -693,54 +550,79 @@ jobs:
           repository: priyaranjan-sahu/vexil
           ref: refs/heads/master
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          fetch-tags: true
           path: .
       - name: Install Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
-      - name: Apply Release Version
+      - name: Apply Release Version & Generate Release Notes
         run: |
           VERSION="${{ needs.quality-gates.outputs.release_version }}"
+          PREV_TAG="${{ needs.quality-gates.outputs.prev_public_tag }}"
+          if [ "$PREV_TAG" = "$VERSION" ] || [ "$PREV_TAG" = "v$VERSION" ]; then
+            PREV_TAG=""
+          fi
           echo "RELEASE_TAG=$VERSION" >> "$GITHUB_ENV"
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            if (!v) process.exit(0);
-            if (fs.existsSync("package.json")) {
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              pkg.version = v;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/tauri.conf.json")) {
-              const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-              tauri.version = v;
-              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauri, null, 2) + "\n");
-            }
-            if (fs.existsSync("src-tauri/Cargo.toml")) {
-              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-              cargo = cargo.replace(/^version = "[^"]+"/m, "version = \"" + v + "\"");
-              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-            }
-          ' "$VERSION"
-      - name: Commit and Push Version Bump to Private Master
+          node .github/scripts/sync-version.mjs "$VERSION"
+          node .github/scripts/generate-release-notes.mjs \
+            --version "$VERSION" \
+            --prev-tag "$PREV_TAG" \
+            --output RELEASE_NOTES.md \
+            --updater-output /tmp/UPDATER_NOTES.txt
+      - name: Commit, Tag & Push Version Bump + Release Notes to Private Master
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout master || git checkout -b master origin/master
-          if ! git diff --quiet package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml; then
-            git commit -am "chore(release): bump version to $RELEASE_TAG [skip ci]"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock RELEASE_NOTES.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump version to $RELEASE_TAG [skip ci]"
             git push origin master
           else
             echo "Working tree clean, no version bump commit needed."
           fi
-      - name: Mark New Release as Latest
+          git tag -f "v$RELEASE_TAG" HEAD
+          git push origin "refs/tags/v$RELEASE_TAG" --force
+      - name: Mark New Release as Latest & Update Updater Metadata
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ -f "RELEASE_NOTES.md" ]; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --latest --notes-file RELEASE_NOTES.md
-          else
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --latest
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --latest \
+            --title "Vexil Search $RELEASE_TAG" \
+            --notes-file RELEASE_NOTES.md
+
+          if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p latest.json -O /tmp/latest.json 2>/dev/null; then
+            node -e '
+              const fs = require("fs");
+              const data = JSON.parse(fs.readFileSync("/tmp/latest.json", "utf8"));
+              const notes = fs.readFileSync("/tmp/UPDATER_NOTES.txt", "utf8").trim();
+              if (notes) data.notes = notes;
+              data.version = process.env.RELEASE_TAG;
+              fs.writeFileSync("/tmp/latest.json", JSON.stringify(data, null, 2) + "\n");
+            '
+            gh release upload "$RELEASE_TAG" /tmp/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+      - name: Sync Public Mirror RELEASE_NOTES.md
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: priyaranjan-sahu/vexil-search
+          ref: refs/heads/master
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/public_mirror
+      - name: Push Updated RELEASE_NOTES.md to Public Mirror
+        run: |
+          cp RELEASE_NOTES.md "${{ runner.temp }}/public_mirror/RELEASE_NOTES.md"
+          cd "${{ runner.temp }}/public_mirror"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add RELEASE_NOTES.md
+          if ! git diff --cached --quiet; then
+            git commit -m "docs(release): sync RELEASE_NOTES.md for v$RELEASE_TAG [skip ci]"
+            git push origin HEAD:master
           fi
       - name: Remove Legacy 'latest' Release
         env:

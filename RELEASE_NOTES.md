@@ -1,55 +1,45 @@
-# Vexil Search v0.2.0 — Modern Command Palette, Quick Look & Smarter Local Search 🚀
+# Vexil Search v0.2.4
 
-We are excited to release **Vexil Search v0.2.0**! This major update brings a modern desktop command palette, customizable global hotkeys, instant file preview with Quick Look, a built-in duplicate file finder, and multi-platform performance improvements across Windows, macOS, Linux, and Android.
+Changes since **v0.2.3** (includes PRs #30) across Windows, macOS, Linux, and Android.
 
 ---
 
-### ✨ What's New in v0.2.0
+### ✨ New Features
 
-#### ⚡ Modern Command Palette
+- **AI:** Add actionable AI workflows and hybrid semantic vector search (`56213a3`)
+- **AI:** Gate AI features behind active provider connection (`1256b7f`)
+- **AI:** Add live AI status pill, toolbar button, Ctrl+I auto-summary, and Ask AI workspace Q&A (`b67b56a`)
+- **Free Tier:** Unblock run_in_background and enable tray minimization by default (`b89c9dd`)
+- **AI:** Add 1-click end-to-end auto-setup to detect, install, start ollama and download model (`79a0534`)
+- **AI:** Add 1-click in-app ollama model downloader, live progress, and custom model picker (`06f0145`)
+- **AI:** Add friendly 3-step setup wizard, 1-click clipboard paste, GitHub Models, and DeepSeek presets (`10b5454`)
+- **AI:** Add 1-click free provider presets and lightweight local SLM chips (`e2d352a`)
+- **AI:** Add mobile AI parity, desktop context menu action, and natural intent badges (`485bf55`)
+- **AI:** Integrate local AI engine, RAG document Q&A, and natural query parser (`cdad615`)
 
-- **Redesigned Spotlight Experience**: Elevated glassmorphic command bar with acrylic blur, responsive layout, and ambient focus glow.
-- **Interactive Action Controls**: Instant one-click clear button (`✕`), favorite search bookmarking (`★`), and direct hotkey badge.
-- **Search History & Quick Syntax Chips**: Access recent searches with individual removal and quick-insert filter pills (`ext:pdf`, `ext:docx`, `size:>10mb`, `date:today`).
+### 🐛 Bug Fixes
 
-#### ⌨️ Customizable Global Hotkeys
+- **AI:** Stream Ollama inference responses and raise timeouts to prevent cold-load timeouts (`29fdccd`)
+- **UI:** Wrap toolbar filter and action groups to prevent Show All clipping and misalignment (`ce60efd`)
+- **Licensing / Storage & Drives:** Detect Windows external USB HDD/SSD bus types as removable Pro drives (`596d260`)
+- **AI:** Remove unused mut parameter in download_and_install_ollama for linux clippy (`be83cc3`)
 
-- **Summon From Anywhere**: Toggle Vexil instantly from anywhere in Windows and macOS.
-- **Interactive Shortcut Recorder**: Choose from popular presets (`Alt + Space`, `Ctrl + Shift + Space`, `Ctrl + Space`, `Alt + F`) or record your own personal key combinations directly in Preferences.
+### 🔒 Security & Dependency Hardening
 
-#### 👁️ Spacebar Quick Look Preview
-
-- **Instant File Peek**: Press **Space** on any search result to open a rich preview card with file snippets, metadata, file size, and timestamps without launching heavy third-party applications.
-- **Full Keyboard Navigation**: Navigate results with Arrow keys, open files with Enter, and copy paths instantly with `Ctrl+C` / `Cmd+C`.
-
-#### 🔍 Smarter, Deeper Local Search
-
-- **Enhanced Full-Text Search (FTS5)**: Weighted BM25 relevance scoring prioritizing exact name matches, title matches, and content relevance.
-- **Expanded File Type Support**: Fast deep extraction for PDF, DOCX, TXT, Markdown, RTF, ODF/ODT, and 40+ programming language source files.
-- **100% Private & Offline**: All indexing, text extraction, and searches occur strictly on your local device — zero cloud telemetry, zero data leaves your machine.
-
-#### 🧹 Duplicate File Finder
-
-- **Reclaim Disk Space**: Scan and identify identical files across your indexed paths using fast SHA-256 content hashing. Safely manage and remove redundant duplicates.
-
-#### 📁 Multi-Select Bulk Actions & Context Menus
-
-- **Batch Processing**: Multi-select files with Shift/Ctrl click to copy paths, export result lists, or move items to the safe retention Trash with undo support.
-- **Right-Click Context Menu**: Instant access to Open, Reveal in File Explorer / Finder, Copy Full Path, or inspect file details.
-
-#### 📱 Android Improvements
-
-- **Native Android APK**: High-performance local search for your phone and tablet with background indexing and low battery footprint.
+- **AI / Database:** Harden intent wiring, async offloading, store migrations, and security deps (`1dda834`)
+- **AI / Licensing:** Harden SSRF, prompt injection, installer verification, and Tauri state (`4571152`)
+- **Dependencies:** Update cookie to 0.18.3 resolving RUSTSEC-2026-0594 (`cee1226`)
+- **Dependencies:** Update url, tokio, and rustix to resolve cargo-audit vulnerabilities (`3d26096`)
 
 ---
 
 ### 📦 Downloads & Installation
 
-Choose the package for your operating system from the **Assets** section below:
+Choose the installer for your operating system from the **Assets** section below:
 
-- **Windows**: `.msi` (Installer) or `.exe` (Setup)
-- **macOS**: Universal `.dmg` (Apple Silicon & Intel)
-- **Linux**: `.AppImage`, `.deb`, or `.rpm`
-- **Android**: Signed `.apk` (Release build)
+- **Windows**: `Vexil.Search_0.2.4_x64_en-US.msi` or `Vexil.Search_0.2.4_x64-setup.exe`
+- **macOS**: `Vexil.Search_0.2.4_universal.dmg` (Apple Silicon & Intel)
+- **Linux**: `Vexil.Search_0.2.4_amd64.AppImage`, `Vexil.Search_0.2.4_amd64.deb`, or `Vexil.Search-0.2.4-1.x86_64.rpm`
+- **Android**: `Vexil-Search-0.2.4.apk` (Signed Release APK)
 
-Existing installations will automatically prompt with an in-app update banner.
+Existing desktop installations receive an automatic update prompt via `latest.json`.

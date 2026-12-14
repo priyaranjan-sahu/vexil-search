@@ -503,7 +503,7 @@
             <a href="#" class="logo">Vexil</a>
             <div class="nav-links">
                 <a href="#features">Features</a>
-                <a href="#architecture">Architecture</a>
+                <a href="https://github.com/priyaranjan-sahu/vexil-search/releases" target="_blank">Releases</a>
                 <a href="https://github.com/priyaranjan-sahu/vexil-search" class="github-btn" target="_blank">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
                     GitHub
@@ -516,12 +516,12 @@
         <section class="hero">
             <div class="badge">
                 <span class="pulse-dot"></span>
-                Vexil Core v0.1.0 is Live
+                <span id="hero-version-badge">Vexil Search v0.2.4 is Live</span>
             </div>
             
             <h1>The Search Engine for <br><span>Your Local Brain.</span></h1>
             
-            <p>Vexil is an ultra-fast, privacy-centric desktop application that indexes your local files and uses intelligent parsing to help you instantly locate code, documents, and data.</p>
+            <p>Vexil is an ultra-fast, privacy-first desktop &amp; mobile search engine built with Rust. Locate files by keyword, natural language, or optional local &amp; BYOK AI semantic vectors.</p>
             
             <div class="btn-group">
                 <a href="https://github.com/priyaranjan-sahu/vexil-search/releases/latest" class="btn btn-primary">
@@ -593,8 +593,8 @@
                     <div class="card-icon">
                         <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Z"/><path d="M12 6v6l4 2"/></svg>
                     </div>
-                    <h3>Local AI Semantics</h3>
-                    <p>Stop relying on exact-match filenames. Vexil uses intelligent, 100% offline semantic embeddings to understand the *meaning* of your search, surfacing the right files instantly.</p>
+                    <h3>Hybrid AI Search &amp; Actions</h3>
+                    <p>Go beyond exact filenames. Link local Ollama models or free cloud presets to run hybrid vector similarity search, document Q&amp;A, smart batch renames with 1-click undo, CSV extraction, and storage cleanup advice.</p>
                 </div>
 
                 <!-- Card 3 -->
@@ -603,7 +603,7 @@
                         <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                     </div>
                     <h3>Universal Compatibility</h3>
-                    <p>Seamlessly packaged into `.msi` for Windows, `.app` for macOS, `.deb` for Linux, and `.apk` for Android via our automated CI/CD pipeline.</p>
+                    <p>Packaged into .msi / .exe for Windows, Universal .dmg for macOS, .AppImage / .deb / .rpm for Linux, and signed .apk builds for Android via our automated CI/CD pipeline.</p>
                 </div>
             </div>
         </section>
@@ -628,7 +628,12 @@
                 const infoText = document.getElementById('release-info');
                 if (response.ok) {
                     const data = await response.json();
-                    infoText.innerHTML = `<span class="pulse-dot"></span> Pipeline Status: ${data.tag_name} Active & Ready`;
+                    const versionLabel = data.tag_name.startsWith('v') ? data.tag_name : `v${data.tag_name}`;
+                    const heroBadge = document.getElementById('hero-version-badge');
+                    if (heroBadge) {
+                        heroBadge.textContent = `Vexil Search ${versionLabel} is Live`;
+                    }
+                    infoText.innerHTML = `<span class="pulse-dot"></span> Pipeline Status: ${versionLabel} Active & Ready`;
                 } else {
                     infoText.innerHTML = `<span class="pulse-dot" style="background: #a0a0b0; box-shadow: none;"></span> Awaiting first release...`;
                 }
