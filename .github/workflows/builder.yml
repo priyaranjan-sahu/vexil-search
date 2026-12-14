@@ -608,15 +608,13 @@ jobs:
             '
             gh release upload "$RELEASE_TAG" /tmp/latest.json --repo "$GITHUB_REPOSITORY" --clobber
           fi
-      - name: Sync Public Mirror RELEASE_NOTES.md
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: priyaranjan-sahu/vexil-search
-          ref: refs/heads/master
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/public_mirror
       - name: Push Updated RELEASE_NOTES.md to Public Mirror
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          rm -rf "${{ runner.temp }}/public_mirror"
+          gh auth setup-git
+          gh repo clone priyaranjan-sahu/vexil-search "${{ runner.temp }}/public_mirror" -- --depth 1 --branch master
           cp RELEASE_NOTES.md "${{ runner.temp }}/public_mirror/RELEASE_NOTES.md"
           cd "${{ runner.temp }}/public_mirror"
           git config user.name "github-actions[bot]"
